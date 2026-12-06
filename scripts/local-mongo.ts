@@ -21,7 +21,6 @@ const mongo = await MongoMemoryServer.create({
     dbPath,
     storageEngine: 'wiredTiger',
   },
-  binary: { version: '7.0.24', downloadDir: resolve('.cache/mongodb') },
 });
 console.log('Persistent development MongoDB: mongodb://127.0.0.1:27017/civic_desk');
 console.log(`Data directory: ${dbPath}`);

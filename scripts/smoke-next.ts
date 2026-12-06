@@ -48,7 +48,7 @@ let web: ChildProcess | undefined;
 let environmentDirectory: string | undefined;
 let serverOutput = '';
 try {
-  mongo = await MongoMemoryServer.create({ binary: { version: '7.0.24' } });
+  mongo = await MongoMemoryServer.create();
   const uri = mongo.getUri('civic_next_smoke');
   client = await new MongoClient(uri, { promoteBuffers: true }).connect();
   const db = client.db();

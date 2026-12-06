@@ -8,7 +8,7 @@ npx playwright install --with-deps chromium
 npm run verify:browser-docker
 ```
 
-The command builds the real production Dockerfile once. MongoDB 7.0.24, HTTPS
+The command builds the real production Dockerfile once. MongoDB 7.0.48, HTTPS
 proxy, web and optional worker use a unique Compose project and disposable
 volumes. Published ports bind to loopback. It never uses `compose.yaml`, `.env`,
 the persistent `civic_mongo` volume, Atlas or an AI provider. It removes its own

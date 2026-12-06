@@ -13,7 +13,7 @@ services:
     healthCheckPath: /api/health
     envVars:
       - key: NODE_VERSION
-        value: '24.20.0'
+        value: '24.23.0'
       - key: NODE_ENV
         value: production
       - key: NEXT_TELEMETRY_DISABLED

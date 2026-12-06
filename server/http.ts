@@ -64,25 +64,33 @@ export function responseHeaders(original?: HeadersInit): Headers {
   return headers;
 }
 
-async function readBounded(request: Request, limit: number): Promise<Buffer> {
+async function readBounded(request: Request, limit: number, timeoutMs?: number): Promise<Buffer> {
   if (Number(request.headers.get('content-length')) > limit)
     throw new HttpError(413, 'The request is too large.');
   if (!request.body) return Buffer.alloc(0);
   const reader = request.body.getReader();
   const parts: Uint8Array[] = [];
+  const cancel = () => void reader.cancel().catch(() => undefined);
   let size = 0;
+  let timedOut = false;
+  const timeout = timeoutMs === undefined ? undefined : setTimeout(() => {
+    timedOut = true;
+    cancel();
+  }, timeoutMs);
   try {
     while (true) {
       const chunk = await reader.read();
+      if (timedOut) throw new HttpError(408, 'The photo upload timed out. Please try again.');
       if (chunk.done) break;
       size += chunk.value.byteLength;
       if (size > limit) {
-        await reader.cancel();
+        cancel();
         throw new HttpError(413, 'The request is too large.');
       }
       parts.push(chunk.value);
     }
   } finally {
+    clearTimeout(timeout);
     reader.releaseLock();
   }
   return Buffer.concat(parts, size);
@@ -104,7 +112,7 @@ export async function readPhoto(request: Request): Promise<Buffer> {
     throw new HttpError(400, 'Choose a photo.');
   let bytes: Buffer;
   try {
-    bytes = await readBounded(request, MAX_PHOTO_BYTES + 64 * 1024);
+    bytes = await readBounded(request, MAX_PHOTO_BYTES + 64 * 1024, 60_000);
   } catch (error) {
     if (error instanceof HttpError && error.status === 413)
       throw new HttpError(400, 'Choose one photo under 5 MB.');

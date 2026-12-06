@@ -1,6 +1,6 @@
 # Civic Desk — implementation and verification ledger
 
-Updated 2026-10-22. This ledger preserves dated implementation and verification history. Older stack descriptions, test counts, blockers and deployment statements describe their recorded phase; the latest entries supersede them. Original ROADMAP.md remains unchanged. Current setup and behavior are documented in README.md.
+Updated 2026-12-06. This ledger preserves dated implementation and verification history. Older stack descriptions, test counts, blockers and deployment statements describe their recorded phase; the latest entries supersede them. Original ROADMAP.md remains unchanged. Current setup and behavior are documented in README.md.
 
 ## Hyderabad implementation — historical status (2026-10-19)
 
@@ -265,3 +265,18 @@ Single-instance rate limiting; MongoDB binary photo storage; embedded timelines;
 - `npm run build`: exit 137. Webpack compilation completed, then the process was killed during Next.js's TypeScript phase. Resource pressure is suspected, but the cause is not confirmed. This is not a passing production build.
 - `git diff --check`: exit 0. Source/test/configuration hashes matched the previously reviewed checkpoint before and after these checks. The earlier eight passing regression cases and 47 passing unit tests apply to this unchanged source.
 - Generated, ignored build output was cleaned to keep recovery snapshots bounded. Database/integration, browser, benchmark and live-provider checks were not run in this E2B verification. GitHub CI still needs to complete the production build and broader checks before merging.
+
+## Local development startup — 2026-12-05
+
+- Installed locked dependencies with `npm ci` on Node 24.20.0. Created a private local `.env` with a generated demo password and AI disabled. Started persistent MongoDB with `npm run dev:db` and seeded two demo accounts and nine synthetic Hyderabad reports.
+- The first launch stopped after Next.js 16.4.2 reported a security advisory. The retry started the web server and embedding worker with the web listener bound to `127.0.0.1:5173`. The web server, worker and MongoDB were left running. [Next.js security release notes](https://github.com/vercel/next.js/releases/tag/v16.4.5)
+- Local HTTP checks passed for the homepage, a JavaScript asset, MongoDB-backed health, both demo logins, all nine demo reports, and logout with session revocation. The connected browser was unavailable.
+
+## ECC dependency and application security fixes — 2026-12-06
+
+- Applied ECC's security-review and verification-loop skills. The initial npm audit flagged Next.js, Zod and the MongoDB launcher's transitive `follow-redirects` dependency. Updated them to 16.4.6, 4.6.7 and 1.16.3. The final npm audit reports zero known vulnerabilities. npm 11 regenerated the lockfile and preserved the platform metadata for native dependencies. [Next.js security release](https://github.com/vercel/next.js/releases/tag/v16.4.5), [Zod advisory](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5), [follow-redirects advisory](https://github.com/advisories/GHSA-mrwp-f3q8-3g9p)
+- Updated the Node.js runtime pin to 24.23.0 and the MongoDB launcher, test and Compose pins to 7.0.48. The 7.0.50 Linux archive and package requests returned HTTP 403 or 404 for the distributions checked. The 7.0.48 binary downloaded with checksum verification, and the official Docker manifest returned HTTP 200. [Node.js security release](https://nodejs.org/en/blog/vulnerability/november-2026-security-releases/), [MongoDB 7.0 release notes](https://www.mongodb.com/docs/v7.0/release-notes/7.0/)
+- Allocate session and invitation counters only after validating the corresponding credentials. Failed sign-ins return a uniform 401 with the default proxy trust setting. Verified ingress retains its pre-password source quota, and valid sessions, accounts and invitations retain independent database-backed limits. Demo seeding validates passwords against the sign-in rules before connecting to MongoDB.
+- Bound each web process to two concurrent photo uploads, with a 60-second deadline to read the body. Require a supported image signature before decoding. Exact and keyword duplicate search stream the recent report pool and retain the five highest-ranked matches. The development web listener binds to loopback.
+- `npm run check` passed route generation, TypeScript, all 84 Vitest tests and the production build. `npm run test:next` passed the production HTTP smoke. `npm run verify:browser` passed all eight Chromium scenarios with disposable MongoDB and AI disabled. Docker execution was unavailable in this workspace.
+- The restarted local MongoDB matched fingerprints from all five existing record collections, including two demo accounts and nine reports. The patched local homepage returned HTTP 200, and `/api/health` returned `{"ok":true}`. The web server, worker and database are running on the local checkout.

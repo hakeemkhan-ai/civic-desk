@@ -7,6 +7,21 @@ export const MAX_UPLOAD_COUNT = 100;
 export const MAX_FEEDBACK_COUNT = 500;
 export const MAX_COMPLAINT_FEEDBACK = 100;
 
+let uploadOperations = 0;
+export async function withUploadCapacity<T>(operation: () => Promise<T>): Promise<T> {
+  if (uploadOperations >= 2) {
+    throw new HttpError(503, 'Photo uploads are busy. Please try again shortly.', {
+      'Retry-After': '1',
+    });
+  }
+  uploadOperations += 1;
+  try {
+    return await operation();
+  } finally {
+    uploadOperations -= 1;
+  }
+}
+
 // Lifetime quotas are conservative: expired/failed uploads do not refund capacity.
 // Initializing once includes legacy data without deleting or rewriting attachments.
 export async function reserveUpload(db: Db, ownerId: string, bytes: number) {

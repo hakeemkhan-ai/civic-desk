@@ -12,7 +12,7 @@ This README covers local setup, the resident/staff workflow, architecture, testi
 
 The public demonstration is **[civic-desk-demo.onrender.com](https://civic-desk-demo.onrender.com)**. The latest recorded hosted verification (2026-10-21) used Render Free and MongoDB Atlas Free in Singapore, with AI disabled. Resident/staff read-only browser checks, mobile navigation, health and manual fallback passed. This source checkout also contains security fixes that have not been deployed in the current work; do not assume the hosted service matches it.
 
-Local security-fix verification (2026-10-22, Node 24.20.0): generated route types, TypeScript, **all 72 Vitest tests**, and the production Next.js 16.4.2 build pass. The actual production HTTP smoke passes invitation signup/separate login, pages/assets/CSP, resident/staff workflows, private photos, logout, environment port selection and graceful shutdown using disposable MongoDB. The full dependency audit reports zero known vulnerabilities.
+Local verification on 2026-12-06 used Node.js 24.23.0 and MongoDB 7.0.48. Generated route types, TypeScript, **all 84 Vitest tests**, and the production Next.js 16.4.6 build passed. The production HTTP smoke passed invitation signup and separate login, pages and assets, CSP, resident and staff workflows, private photos, logout, port selection and graceful shutdown with disposable MongoDB. The npm audit reported zero known vulnerabilities.
 
 All eight isolated production Chromium scenarios pass, including invitation signup, resident/staff decisions, photo failures and privacy, idempotency, map mouse/keyboard controls, session errors, logout, axe checks, and desktop/390px/320px layouts. Earlier implementation commit `7cf945c` passed Docker lifecycle/browser verification in CI; the new security changes have not had a fresh container/hosted run. Evidence and dates are recorded in [`PROGRESS.md`](PROGRESS.md).
 
@@ -20,7 +20,7 @@ The committed offline benchmark contains 240 synthetic queries in 30 incident gr
 
 ## Local setup
 
-Requirements: Node.js 24 (matching CI), npm, and MongoDB 7+ or Docker. Initial dependency and MongoDB-binary downloads require internet access.
+Use an up-to-date Node.js 24 release (matching CI), npm, and MongoDB 7+ or Docker. Initial dependency and MongoDB-binary downloads require internet access.
 
 ```sh
 git clone https://github.com/hakeemkhan-ai/civic-desk.git
@@ -30,7 +30,7 @@ npm ci
 test -f .env || cp .env.example .env
 ```
 
-The example enables **development-only** account seeding. Change `DEMO_PASSWORD` to a local demo password of at least 12 characters. Never use a real account password. `.env` is ignored. There is no staff-registration endpoint.
+The example enables **development-only** account seeding. Change `DEMO_PASSWORD` to a local demo password of at least 12 characters and at most 72 UTF-8 bytes. Never use a real account password. `.env` is ignored. There is no staff-registration endpoint.
 
 Start one database option:
 
@@ -40,7 +40,7 @@ Start one database option:
 docker compose up -d mongo
 
 # Option B: user-space real mongod, when Docker is unavailable
-# Downloads MongoDB 7.0.24 on first use, persists WiredTiger files in .data/mongo.
+# Downloads MongoDB 7.0.48 when needed, persists WiredTiger files in .data/mongo.
 npm run dev:db
 ```
 
@@ -54,7 +54,7 @@ npm run seed
 npm run dev
 ```
 
-Open **http://localhost:5173**. `npm run dev` starts Next.js on port 5173 and a separate embedding worker. Next.js handles pages and `/api` in one server; no Express server or Vite proxy is needed. Use exactly the origin in `APP_ORIGIN`; changing to `127.0.0.1` without updating that value causes mutation requests to be rejected. The development web port is fixed at 5173; `PORT` configures the production web port.
+Open **http://localhost:5173**. `npm run dev` starts Next.js on loopback port 5173 and a separate embedding worker. Next.js handles pages and `/api` in one server. Use the browser origin in `APP_ORIGIN` for sign-in and other writes. The development web port is fixed at 5173. `PORT` configures the production web port.
 
 Demo accounts:
 
@@ -131,7 +131,7 @@ check is `/api/health`. Fresh private demo login credentials are kept in the
 operator's ignored `.env.hosted-demo` file, separate from local demo credentials.
 
 [`render.yaml`](render.yaml) defines one **Free** Node.js web service in Singapore,
-using Node 24.20.0 and deploying `main` after CI passes. Atlas is set up separately.
+using Node 24.23.0 and deploying `main` after CI passes. Atlas is set up separately.
 This configuration leaves AI disabled: manual reports, keyword duplicate search,
 staff review, maps and private photo uploads remain available. An embedding worker
 is unnecessary until a provider is enabled. No worker, disk or paid database is
@@ -314,13 +314,13 @@ to sign in. Invalid, expired or used codes disclose no account membership. Exist
 accounts keep their passwords and roles; issuing an invitation cannot reset them.
 If account creation fails after consuming a code, the maintainer can issue another.
 
-All protected endpoints require a current MongoDB-backed session; sensitive writes additionally require server-side staff authorization. State-changing requests require `X-Civic-Request: 1` and reject a supplied foreign Origin. No CORS credentials are allowed. Strict Zod inputs reject unknown fields. Atomic MongoDB counters share session, account, invitation, AI and upload limits across processes and restarts, with TTL cleanup. Anonymous config reads cannot exhaust signed-in quotas. Health probes coalesce database checks for five seconds; logout independently revokes the session. SDK requests have a configurable per-attempt timeout and one retry. Complaint creation uses a unique `(ownerId, submissionKey)` index and body fingerprint; conflicting key reuse is rejected. Embedding jobs use content hashes, leases, and atomic compare-and-set writes.
+All protected endpoints require a current MongoDB-backed session. Sensitive writes additionally require server-side staff authorization. State-changing requests require `X-Civic-Request: 1` and reject a supplied foreign Origin. Cross-origin credentials are disabled. Strict Zod inputs reject unknown fields. Atomic MongoDB counters share verified session, account, invitation, AI and upload limits across processes and restarts, with TTL cleanup. Invalid sessions and invalid invitations leave those counters untouched. Health probes coalesce database checks for five seconds, and logout independently revokes the session. SDK requests have a configurable per-attempt timeout and one retry. Complaint creation uses a unique `(ownerId, submissionKey)` index and body fingerprint to reject conflicting key reuse. Embedding jobs use content hashes, leases, and atomic compare-and-set writes.
 
-Public complaint projections contain no emails, passwords, account IDs, raw notes, AI draft history, or private photo URLs. Basic email/phone redaction is a defense in depth, **not complete PII detection**. Public report text, staff notes, and location still need human care. Do not use real sensitive data in this demo. AI telemetry expires after 90 days. New drafts expire after seven days and new unattached photos after 24 hours; expired photos cannot be read or attached while awaiting MongoDB's asynchronous TTL deletion. Submitting a photo removes its expiry before saving the report, preserving report attachments. A failed submission after this step may retain its photo; the account quota still bounds storage. Existing records receive no expiry or deletion migration.
+Public complaint projections omit account IDs, raw notes, AI draft history and private photo URLs. Basic email and phone redaction covers common contact formats. Use synthetic information in public report text, staff notes and locations. AI telemetry expires after 90 days. New drafts expire after seven days and new unattached photos after 24 hours. Expired photos become inaccessible before MongoDB's TTL cleanup runs. Submitting a photo removes its expiry before saving the report, preserving report attachments. A failed submission after that step can retain a photo within the account quota. Photo bodies have a 60-second deadline, and each server process handles up to two uploads at a time. The server checks JPEG, PNG and WebP signatures before decoding and re-encodes accepted files to JPEG.
 
 Each account has a lifetime allowance of 100 normalized photos and 100 MiB of photo bytes, initialized from any legacy uploads. Reservations are atomic and conservative: expired photos and failed writes do not automatically refund the allowance. A maintainer must review storage before adjusting counters in `users`. Standalone duplicate feedback is deduplicated per account/candidate/query with a 500-entry account allowance; complaint feedback is capped at 100 entries and repeated candidate rejections are idempotent. Existing feedback is preserved, including legacy arrays above the cap. Staff review history continues in the timeline when the feedback cap is reached. Retention of original reports, attached photos and audit history still needs a policy before real use.
 
-Native request handlers have no socket peer address. Configure `TRUST_PROXY_HOPS` only behind a verified ingress that normalizes the trusted `X-Forwarded-For` chain and prevents direct bypass. This enables a separate pre-password source limit. With the default `0`, failed login responses are limited per account after password verification so an attacker cannot lock out the correct password. Four concurrent password operations per process bound authentication work; successful logins have their own account quota. Trusted ingress request-volume protection remains necessary against password spraying, rotating invalid tokens and volumetric attacks. Never enable proxy trust on a directly accessible server. The project has no password reset, email delivery, notifications, resident post-submission editing, moderation workflow, automatic complaint archival, or real municipal integration. Timelines embedded in documents suit this bounded demonstration; long-lived high-volume histories need separate events and transactions. Evaluation data is synthetic and human review remains pending. Voice, image understanding, grounded guidance, autonomous staff agents, and fine-tuning are follow-up work.
+Native request handlers have no socket peer address. Configure `TRUST_PROXY_HOPS` only behind a verified ingress that normalizes the trusted `X-Forwarded-For` chain and prevents direct bypass. This enables a separate pre-password source limit. With the default `0`, each process accepts up to four concurrent password operations, and only successful sign-ins consume an account quota. Trusted ingress request-volume protection remains necessary against password spraying, rotating invalid tokens and volumetric attacks. Never enable proxy trust on a directly accessible server. The project has no password reset, email delivery, notifications, resident post-submission editing, moderation workflow, automatic complaint archival, or real municipal integration. Timelines embedded in documents suit this bounded demonstration. Long-lived high-volume histories need separate events and transactions. Evaluation data is synthetic and human review remains pending. Voice, image understanding, grounded guidance, autonomous staff agents, and fine-tuning are follow-up work.
 
 ## Further reading
 

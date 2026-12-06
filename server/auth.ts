@@ -1,8 +1,18 @@
 import { randomBytes, createHash } from 'node:crypto';
 import type { Db } from 'mongodb';
+import { z } from 'zod';
 import { collections, type User } from './db.js';
 import { config } from './config.js';
 import { HttpError } from './http.js';
+
+export const PasswordSchema = z
+  .string()
+  .min(12)
+  .max(72)
+  .refine(
+    (value) => Buffer.byteLength(value, 'utf8') <= 72,
+    'Password must fit within 72 UTF-8 bytes.',
+  );
 
 let passwordOperations = 0;
 export async function withPasswordCapacity<T>(operation: () => Promise<T>): Promise<T> {
@@ -33,7 +43,7 @@ export function sessionToken(request: Request): string | undefined {
   return undefined;
 }
 
-export async function authenticate(db: Db, request: Request): Promise<User> {
+export async function authenticate(db: Db, request: Request) {
   const raw = sessionToken(request);
   if (!raw || !/^[a-f0-9]{64}$/.test(raw))
     throw new HttpError(401, 'Please sign in to continue.');
@@ -44,7 +54,7 @@ export async function authenticate(db: Db, request: Request): Promise<User> {
   if (!session) throw new HttpError(401, 'Your session has expired. Please sign in again.');
   const user = await collections(db).users.findOne({ _id: session.userId });
   if (!user) throw new HttpError(401, 'Please sign in again.');
-  return user;
+  return { user, sessionId: session._id };
 }
 
 export const userView = (user: User) => ({ id: user._id, name: user.name, role: user.role });

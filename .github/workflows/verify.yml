@@ -10,7 +10,6 @@ jobs:
     env:
       OPENAI_API_KEY: ''
       NEXT_TELEMETRY_DISABLED: '1'
-      MONGOMS_VERSION: 7.0.24
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -29,7 +29,7 @@ try {
     timeout: 300_000,
     signal: cancellation.signal,
   });
-  mongo = await MongoMemoryServer.create({ binary: { version: '7.0.24' } });
+  mongo = await MongoMemoryServer.create();
   const uri = mongo.getUri(`civic_verify_${randomBytes(6).toString('hex')}`);
   const port = await freePort();
   const tlsPort = await freePort();
