@@ -21,6 +21,7 @@ import {
   clearSessionCookie,
   createSession,
   hashToken,
+  PasswordSchema,
   userView,
   withPasswordCapacity,
 } from './auth.js';
@@ -36,7 +37,12 @@ import {
 } from './http.js';
 import { DatabaseLimiter, identityHash } from './limits.js';
 import type { Invitation } from './invitations.js';
-import { reserveUpload, reserveFeedback, MAX_COMPLAINT_FEEDBACK } from './storage.js';
+import {
+  reserveUpload,
+  reserveFeedback,
+  withUploadCapacity,
+  MAX_COMPLAINT_FEEDBACK,
+} from './storage.js';
 import {
   newComplaint,
   view,
@@ -60,14 +66,7 @@ const accountSchema = z
       .email()
       .max(254)
       .transform((s) => s.toLowerCase()),
-    password: z
-      .string()
-      .min(12)
-      .max(72)
-      .refine(
-        (value) => Buffer.byteLength(value, 'utf8') <= 72,
-        'Password must fit within 72 UTF-8 bytes.',
-      ),
+    password: PasswordSchema,
   })
   .strict();
 const createSchema = z
@@ -97,8 +96,6 @@ export function createApi(db: Db, provider: AIProvider | null = makeProvider()) 
     25,
     'Too many sign-in attempts. Try again in 15 minutes.',
   );
-  const failedLoginLimit = limiter('login-failure', 15 * 60000, 25,
-    'Too many sign-in attempts. Try again in 15 minutes.');
   const successfulLoginLimit = limiter('login-success', 15 * 60000, 25,
     'Too many sign-ins. Try again in 15 minutes.');
   const sessionLimit = limiter('session', 60000, 150,
@@ -146,15 +143,13 @@ export function createApi(db: Db, provider: AIProvider | null = makeProvider()) 
       })
       .strict()
       .parse(req.body);
-    await registrationLimit.check(hashToken(data.invitation));
     const invitations = db.collection<Invitation>('invitations');
-    const invitationFilter = {
-      _id: hashToken(data.invitation), email: data.email, expiresAt: { $gt: new Date() },
-    };
-    const invitation = await invitations.findOne(invitationFilter);
-    // Untrusted requests never reach account lookup or password hashing. The public
-    // result is identical for unknown, used, expired and valid invitations/emails.
+    const invitationFilter = { _id: hashToken(data.invitation), email: data.email };
+    const invitation = await invitations.findOne({
+      ...invitationFilter, expiresAt: { $gt: new Date() },
+    });
     if (invitation) {
+      await registrationLimit.check(invitation._id);
       const passwordHash = await withPasswordCapacity(() => bcrypt.hash(data.password, 12));
       const claimed = await invitations.findOneAndDelete({
         ...invitationFilter, expiresAt: { $gt: new Date() },
@@ -183,12 +178,8 @@ export function createApi(db: Db, provider: AIProvider | null = makeProvider()) 
       );
       return { user, valid };
     });
-    if (!user || !valid) {
-      // Without trusted ingress, a failed-account budget must not lock out the
-      // correct password. Never persist a fast hash of the submitted password.
-      await failedLoginLimit.check(identityHash(source, data.email));
+    if (!user || !valid)
       throw new HttpError(401, 'Email or password is incorrect.');
-    }
     await successfulLoginLimit.check(user._id);
     const cookie = await createSession(db, user._id);
     return json(userView(user), 200, { 'Set-Cookie': cookie });
@@ -239,26 +230,28 @@ export function createApi(db: Db, provider: AIProvider | null = makeProvider()) 
       ),
     );
   });
-  route('POST', '/api/uploads', async (req) => {
-    await uploadLimit.check(req.user!._id);
-    const bytes = await readPhoto(req.request);
-    let data: Buffer;
-    try {
-      data = await preparePhoto(bytes);
-    } catch {
-      throw new HttpError(400, 'The photo could not be read. Choose a valid image under 5 MB.');
-    }
-    const photoId = randomUUID();
-    await reserveUpload(db, req.user!._id, data.byteLength);
-    await c.uploads.insertOne({
-      _id: photoId,
-      ownerId: req.user!._id,
-      data,
-      createdAt: new Date(),
-      expiresAt: new Date(Date.now() + 86400000),
-    });
-    return json({ id: photoId }, 201);
-  });
+  route('POST', '/api/uploads', (req) =>
+    withUploadCapacity(async () => {
+      await uploadLimit.check(req.user!._id);
+      const bytes = await readPhoto(req.request);
+      let data: Buffer;
+      try {
+        data = await preparePhoto(bytes);
+      } catch {
+        throw new HttpError(400, 'The photo could not be read. Choose a valid image under 5 MB.');
+      }
+      const photoId = randomUUID();
+      await reserveUpload(db, req.user!._id, data.byteLength);
+      await c.uploads.insertOne({
+        _id: photoId,
+        ownerId: req.user!._id,
+        data,
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 86400000),
+      });
+      return json({ id: photoId }, 201);
+    }),
+  );
   route('GET', '/api/uploads/:id', async (req) => {
     const photo = await c.uploads.findOne({
       _id: id.parse(req.params.id),
@@ -653,9 +646,9 @@ export function createApi(db: Db, provider: AIProvider | null = makeProvider()) 
           ['/api/auth/register', '/api/auth/login', '/api/auth/logout'].includes(pathname));
       let user;
       if (!publicRoute) {
-        const token = sessionToken(request);
-        if (token && /^[a-f0-9]{64}$/.test(token)) await sessionLimit.check(hashToken(token));
-        user = await authenticate(db, request);
+        const session = await authenticate(db, request);
+        user = session.user;
+        await sessionLimit.check(session.sessionId);
         await generalLimit.check(user._id);
       }
       const parts = pathname.split('/');

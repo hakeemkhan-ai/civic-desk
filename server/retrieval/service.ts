@@ -1,4 +1,4 @@
-import type { Db } from 'mongodb';
+import type { Db, FindCursor } from 'mongodb';
 import {
   MUNICIPALITY,
   type Report,
@@ -11,6 +11,7 @@ import { config } from '../config.js';
 import type { AIService } from '../ai/service.js';
 import { cosine, keyword, rank, type Incident } from './rank.js';
 export const EMBEDDING_VERSION = 'embedding-text-v1';
+const MAX_CANDIDATES = 5;
 export function asIncident(c: Complaint): Incident {
   return {
     text: embeddingText(c.content),
@@ -64,7 +65,7 @@ export async function findDuplicates(
   let mode: DuplicateResult['mode'] = 'keyword',
     notice = 'Word matching only. Semantic matching is unavailable.',
     vector: number[] | null = null,
-    pool: Complaint[] = [];
+    pool: Complaint[] | FindCursor<Complaint> | undefined;
   if (requested !== 'keyword' && indexed > 0) {
     try {
       vector = await ai.embed(embeddingText(content));
@@ -84,12 +85,7 @@ export async function findDuplicates(
       notice = 'Semantic search is unavailable. These results use word matching.';
     }
   }
-  if (!vector || config.RETRIEVAL_MODE === 'exact')
-    pool = await c
-      .find({ municipality: MUNICIPALITY })
-      .sort({ createdAt: -1 })
-      .limit(2000)
-      .toArray();
+  pool ??= c.find({ municipality: MUNICIPALITY }).sort({ createdAt: -1 }).limit(2000);
   const query: Incident = {
     text: embeddingText(content),
     location: report.location,
@@ -98,40 +94,39 @@ export async function findDuplicates(
     createdAt: new Date().toISOString(),
     status: 'submitted',
   };
-  const candidates = pool
-    .filter((complaint) => complaint._id !== excludeComplaintId)
-    .flatMap((complaint) => {
-      if (
-        vector &&
-        (!complaint.embedding ||
-          complaint.embedding.hash !== complaint.contentHash ||
-          complaint.embedding.model !== config.EMBEDDING_MODEL ||
-          complaint.embedding.version !== EMBEDDING_VERSION ||
-          complaint.embedding.vector.length !== vector.length ||
-          complaint.indexState !== 'ready')
-      )
-        return [];
-      const similarity = vector
-        ? cosine(vector, complaint.embedding!.vector)
-        : keyword(query.text, embeddingText(complaint.content));
-      const ranked = rank(query, asIncident(complaint), similarity);
-      const score = requested === 'embedding' ? similarity : vector ? ranked.score : similarity;
-      return [
-        {
-          complaint: view(complaint, user),
-          similarity,
-          score,
-          signals: ranked.signals,
-          reasons: ranked.reasons,
-          suggested:
-            ranked.eligible &&
-            score >= (vector ? config.DUPLICATE_THRESHOLD : config.KEYWORD_THRESHOLD),
-        },
-      ];
-    })
-    .filter((x) => x.similarity > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5);
+  const candidates: DuplicateResult['candidates'] = [];
+  for await (const complaint of pool) {
+    if (complaint._id === excludeComplaintId) continue;
+    if (
+      vector &&
+      (!complaint.embedding ||
+        complaint.embedding.hash !== complaint.contentHash ||
+        complaint.embedding.model !== config.EMBEDDING_MODEL ||
+        complaint.embedding.version !== EMBEDDING_VERSION ||
+        complaint.embedding.vector.length !== vector.length ||
+        complaint.indexState !== 'ready')
+    ) continue;
+    const similarity = vector
+      ? cosine(vector, complaint.embedding!.vector)
+      : keyword(query.text, embeddingText(complaint.content));
+    if (!(similarity > 0)) continue;
+    const ranked = rank(query, asIncident(complaint), similarity);
+    const score = requested === 'embedding' ? similarity : vector ? ranked.score : similarity;
+    // Keep the cursor's ordering for ties and retain only the best five views in memory.
+    if (candidates.length === MAX_CANDIDATES && score <= candidates[MAX_CANDIDATES - 1].score)
+      continue;
+    candidates.push({
+      complaint: view(complaint, user),
+      similarity,
+      score,
+      signals: ranked.signals,
+      reasons: ranked.reasons,
+      suggested:
+        ranked.eligible && score >= (vector ? config.DUPLICATE_THRESHOLD : config.KEYWORD_THRESHOLD),
+    });
+    candidates.sort((a, b) => b.score - a.score);
+    if (candidates.length > MAX_CANDIDATES) candidates.pop();
+  }
   return {
     mode,
     notice,

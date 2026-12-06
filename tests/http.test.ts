@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createApi } from '../server/app.js';
 import { readJson, readPhoto, clientKey } from '../server/http.js';
 import { sessionToken } from '../server/auth.js';
@@ -32,6 +32,26 @@ describe('native Web request boundaries', () => {
     form.append('photo', new File(['image'], 'b.png', { type: 'image/png' }));
     const request = new Request('http://localhost/api/uploads', { method: 'POST', body: form });
     await expect(readPhoto(request)).rejects.toMatchObject({ status: 400 });
+  });
+
+  it('cancels a photo body that does not finish within the upload deadline', async () => {
+    vi.useFakeTimers();
+    try {
+      const cancel = vi.fn();
+      const options: RequestInit & { duplex: 'half' } = {
+        method: 'POST',
+        headers: { 'Content-Type': 'multipart/form-data; boundary=test' },
+        body: new ReadableStream<Uint8Array>({ cancel }),
+        duplex: 'half',
+      };
+      const request = new Request('http://localhost/api/uploads', options);
+      const rejected = expect(readPhoto(request)).rejects.toMatchObject({ status: 408 });
+      await vi.advanceTimersByTimeAsync(60_000);
+      await rejected;
+      expect(cancel).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('ignores untrusted forwarding and groups trusted IPv6 addresses in one subnet', () => {

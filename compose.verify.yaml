@@ -1,7 +1,7 @@
 # Only scripts/verify-browser-docker.ts supplies these values. Never uses the local demo volume.
 services:
   mongo:
-    image: mongo:7.0.24
+    image: mongo:7.0.48
     ports:
       - '127.0.0.1:${VERIFY_MONGO_PORT:?required}:27017'
     volumes:

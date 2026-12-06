@@ -31,7 +31,7 @@ const report = {
 const content = { title: 'Pothole at the library', description: report.notes, category: 'roads' };
 let complaintId: string;
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create({ binary: { version: '7.0.24' } });
+  mongo = await MongoMemoryServer.create();
   client = await new MongoClient(mongo.getUri(), { promoteBuffers: true }).connect();
   db = client.db('civic_test');
   await initialize(db);
@@ -227,26 +227,33 @@ describe('real MongoDB HTTP lifecycle', () => {
       .send({ original: report, content, photoId: randomUUID() })
       .expect(403);
   });
-  it('excludes the reviewed complaint before selecting the five candidates', async () => {
+  it('keeps an older exact match and excludes the reviewed complaint from the top five', async () => {
+    const query = {
+      title: 'Overflowing reservoir spillway',
+      description: 'Reservoir spillway overflowing besides the sluice marker.',
+      category: 'water',
+    };
+    const partial = { ...query, description: `${query.description} Gravel beneath the ramp.` };
     const ids: string[] = [];
-    for (let i = 0; i < 6; i++) {
+    for (let i = 0; i < 7; i++) {
       const created = await resident
         .post('/api/complaints')
         .set(headers)
         .set('Idempotency-Key', randomUUID())
-        .send({ original: report, content })
+        .send({ original: report, content: i === 0 || i === 6 ? query : partial })
         .expect(201);
       ids.push(created.body.id);
     }
     const result = await staff
       .post('/api/duplicates')
       .set(headers)
-      .send({ original: report, content, strategy: 'keyword', excludeComplaintId: ids[5] })
+      .send({ original: report, content: query, strategy: 'keyword', excludeComplaintId: ids[6] })
       .expect(200);
     expect(result.body.candidates).toHaveLength(5);
+    expect(result.body.candidates[0].complaint.id).toBe(ids[0]);
     expect(
       result.body.candidates.map((c: { complaint: { id: string } }) => c.complaint.id),
-    ).not.toContain(ids[5]);
+    ).not.toContain(ids[6]);
   });
   it('records provider errors without logging report text and keeps manual fallback', async () => {
     const provider: AIProvider = {

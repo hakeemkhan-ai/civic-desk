@@ -6,8 +6,14 @@
   "engines": {
     "node": ">=24.0.0"
   },
+  "config": {
+    "mongodbMemoryServer": {
+      "version": "7.0.48",
+      "downloadDir": ".cache/mongodb"
+    }
+  },
   "scripts": {
-    "dev": "concurrently -k -n web,worker \"next dev --webpack --hostname 0.0.0.0 --port 5173\" \"node --watch --import tsx server/index.ts\"",
+    "dev": "concurrently -k -n web,worker \"next dev --webpack --hostname 127.0.0.1 --port 5173\" \"node --watch --import tsx server/index.ts\"",
     "dev:db": "node --import tsx scripts/local-mongo.ts",
     "build": "next build --webpack",
     "start": "node scripts/start-next.mjs",
@@ -36,13 +42,13 @@
     "leaflet": "^1.9.4",
     "lucide-react": "0.577.0",
     "mongodb": "^6.20.0",
-    "next": "16.4.2",
+    "next": "16.4.6",
     "openai": "6.40.0",
     "react": "19.2.8",
     "react-dom": "19.2.8",
     "sharp": "0.35.5",
     "tsx": "4.23.1",
-    "zod": "4.5.4"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@axe-core/playwright": "4.14.0",

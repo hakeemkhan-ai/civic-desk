@@ -1,19 +1,20 @@
 import 'dotenv/config';
 import bcrypt from 'bcryptjs';
 import { randomUUID } from 'node:crypto';
+import { PasswordSchema } from '../server/auth.js';
 import { connect, collections } from '../server/db.js';
 import { newComplaint, digest } from '../server/complaints.js';
 import { fixtureFields, hyderabadFixtures as fixtures } from '../server/demo-fixtures.js';
 import { departments, type Status } from '../shared/domain.js';
 if (process.env.NODE_ENV === 'production' || process.env.DEMO_ACCOUNTS !== 'true')
   throw new Error('Seed requires non-production NODE_ENV and DEMO_ACCOUNTS=true');
-const password = process.env.DEMO_PASSWORD;
-if (!password || password.length < 12)
-  throw new Error('Set DEMO_PASSWORD to at least 12 characters.');
+const password = PasswordSchema.safeParse(process.env.DEMO_PASSWORD);
+if (!password.success)
+  throw new Error('Set DEMO_PASSWORD to at least 12 characters and at most 72 UTF-8 bytes.');
 const { db, client } = await connect();
 try {
   const c = collections(db),
-    hash = await bcrypt.hash(password, 12);
+    hash = await bcrypt.hash(password.data, 12);
   for (const [role, name] of [
     ['resident', 'Alex Morgan'],
     ['staff', 'Sam Rivera'],

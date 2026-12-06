@@ -47,7 +47,7 @@ const account = (email: string, invitation: string) => ({
 });
 
 beforeAll(async () => {
-  mongo = await MongoMemoryServer.create({ binary: { version: '7.0.24' } });
+  mongo = await MongoMemoryServer.create();
   client = await new MongoClient(mongo.getUri(), { promoteBuffers: true }).connect();
 }, 120000);
 beforeEach(async () => {
@@ -81,18 +81,16 @@ describe('security finding regressions', () => {
     expect((await handle(req('/auth/me', undefined, cookie))).status).toBe(401);
   });
 
-  it('bounds repeated invalid-session lookups without rejecting another session or logout', async () => {
+  it('leaves invalid sessions uncounted and allows logout after an authenticated quota is exhausted', async () => {
     const invalid = `session=${'0'.repeat(64)}`;
-    for (let i = 0; i < 150; i++)
-      expect((await handle(req('/auth/me', undefined, invalid))).status).toBe(401);
+    expect((await handle(req('/auth/me', undefined, invalid))).status).toBe(401);
+    expect(await db.collection('rateLimits').countDocuments({})).toBe(0);
+    expect((await handle(req('/auth/me', undefined, cookie))).status).toBe(200);
     const restarted = createApi(db, null).handle;
-    const blocked = await restarted(req('/auth/me', undefined, invalid));
+    for (let i = 1; i < 150; i++) await restarted(req('/auth/me', undefined, cookie));
+    const blocked = await restarted(req('/auth/me', undefined, cookie));
     expect(blocked.status).toBe(429);
     expect(Number(blocked.headers.get('retry-after'))).toBeGreaterThan(0);
-    expect((await restarted(req('/auth/me', undefined, cookie))).status).toBe(200);
-    // A user's own exhausted API budget must still allow revoking that session.
-    for (let i = 1; i < 150; i++) await restarted(req('/auth/me', undefined, cookie));
-    expect((await restarted(req('/auth/me', undefined, cookie))).status).toBe(429);
     expect((await restarted(req('/auth/logout', {}, cookie))).status).toBe(204);
     expect(await collections(db).sessions.countDocuments({ _id: hashToken(cookie.slice(8)) })).toBe(0);
   });
@@ -125,12 +123,16 @@ describe('security finding regressions', () => {
       { 'X-Forwarded-For': '198.51.100.1' }))).status).toBe(200);
   });
 
-  it('throttles failed account attempts without locking out the correct password', async () => {
-    // Pre-fill the failure budget; password verification must precede its rejection.
-    const { identityHash } = await import('../server/limits.js');
-    const limiter = new DatabaseLimiter(db, 'login-failure', 900000, 25, 'Slow down');
-    for (let i = 0; i < 25; i++) await limiter.check(identityHash('anonymous', user.email));
-    expect((await handle(req('/auth/login', { email: user.email, password: 'wrong-password-123' }))).status).toBe(429);
+  it('returns the same failure without creating account counters for unverified logins', async () => {
+    const invalidPassword = 'wrong-password-123';
+    const existing = await handle(req('/auth/login', { email: user.email, password: invalidPassword }));
+    const unknown = await handle(req('/auth/login', {
+      email: 'unknown@security.example', password: invalidPassword,
+    }));
+    expect(existing.status).toBe(401);
+    expect(unknown.status).toBe(401);
+    expect(await existing.text()).toBe(await unknown.text());
+    expect(await db.collection('rateLimits').countDocuments({})).toBe(0);
     expect((await handle(req('/auth/login', { email: user.email, password }))).status).toBe(200);
   });
 
@@ -161,12 +163,14 @@ describe('security finding regressions', () => {
     const invitation = await issueInvitation(db, email);
     expect(await db.collection<Invitation>('invitations').findOne({ _id: invitation })).toBeNull();
     expect((await handle(req('/auth/register', account('wrong@security.example', invitation)))).status).toBe(202);
+    expect(await db.collection('rateLimits').countDocuments({})).toBe(0);
     const responses = await Promise.all([
       handle(req('/auth/register', account(email, invitation))),
       handle(req('/auth/register', account(email, invitation))),
     ]);
     expect(responses.map((response) => response.status)).toEqual([202, 202]);
     expect(responses.every((response) => response.headers.getSetCookie().length === 0)).toBe(true);
+    expect(await db.collection('rateLimits').countDocuments({})).toBe(1);
     expect(await collections(db).users.countDocuments({ email })).toBe(1);
     const created = await collections(db).users.findOne({ email });
     expect(created?.role).toBe('resident');
